@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>말싹 · 핸드트래킹 검증 프로토타입</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<style>
+  :root{
+    --bg:#141310; --ink:#F3EEDF; --ink-muted:#A79E88; --line:#33301F;
+    --panel:#1D1B14; --accent:#E2678C;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font-family:'Pretendard Variable','Pretendard',-apple-system,'Apple SD Gothic Neo',sans-serif; overflow:hidden; }
+  .mono{ font-family:ui-monospace,'SF Mono','Roboto Mono',monospace; font-variant-numeric:tabular-nums; }
+
+  .app{ position:relative; width:100%; height:100dvh; display:flex; align-items:center; justify-content:center; }
+  .stage{ position:relative; width:100%; height:100%; max-width:1600px; margin:auto; }
+  video{ display:none; }
+  canvas{ width:100%; height:100%; display:block; border-radius:0; background:#0c0b09; }
+
+  .topbar{
+    position:absolute; top:0; left:0; right:0; z-index:5;
+    display:flex; justify-content:space-between; align-items:center;
+    padding:14px 18px; pointer-events:none;
+  }
+  .brand{ font-weight:800; font-size:15px; letter-spacing:-0.01em; }
+  .brand span{ font-weight:500; color:var(--ink-muted); font-size:11px; margin-left:8px; letter-spacing:0.03em; }
+
+  .panel{
+    position:absolute; z-index:5; background:rgba(29,27,20,0.88);
+    border:1px solid var(--line); border-radius:12px; padding:12px 14px;
+    backdrop-filter:blur(6px); font-size:12px; line-height:1.7; pointer-events:auto;
+  }
+  .panel-debug{ top:52px; left:14px; width:230px; }
+  .panel-debug .row{ display:flex; justify-content:space-between; gap:10px; color:var(--ink-muted); }
+  .panel-debug .row b{ color:var(--ink); font-weight:600; }
+  .panel-debug .tag{
+    display:inline-block; padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700;
+    background:var(--line); color:var(--ink-muted); margin-top:2px;
+  }
+  .panel-debug .tag.on{ background:var(--accent); color:#241016; }
+  .panel-debug label{ display:block; margin-top:8px; color:var(--ink-muted); font-size:11px; }
+  .panel-debug input[type=range]{ width:100%; margin-top:4px; }
+
+  .panel-hint{
+    left:50%; bottom:22px; transform:translateX(-50%);
+    text-align:center; max-width:420px; font-size:12.5px; color:var(--ink-muted);
+  }
+  .panel-hint b{ color:var(--ink); }
+
+  .start-overlay{
+    position:absolute; inset:0; z-index:10; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:16px; text-align:center;
+    background:radial-gradient(600px 400px at 50% 40%, #201d16, #141310);
+  }
+  .start-overlay h1{ font-size:20px; margin:0; font-weight:800; }
+  .start-overlay p{ margin:0; color:var(--ink-muted); font-size:13px; max-width:360px; line-height:1.7; }
+  .start-btn{
+    border:1px solid var(--ink); background:var(--ink); color:#141310;
+    font-weight:700; font-size:14px; padding:12px 22px; border-radius:10px; cursor:pointer;
+  }
+  .start-btn:disabled{ opacity:0.5; cursor:default; }
+  .status-line{ font-size:11.5px; color:var(--accent); min-height:16px; }
+  .note{ font-size:11px; color:var(--ink-muted); max-width:380px; line-height:1.6; border-top:1px solid var(--line); padding-top:12px; margin-top:4px; }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage" id="stage">
+      <video id="video" muted playsinline autoplay></video>
+      <canvas id="canvas"></canvas>
+
+      <div class="topbar">
+        <div class="brand">말싹 · Hand Tracking Test<span>MediaPipe Gesture Recognizer · local prototype</span></div>
+      </div>
+
+      <div class="panel panel-debug">
+        <div class="row">카메라 <b id="stCam">대기</b></div>
+        <div class="row">모델 <b id="stModel">대기</b></div>
+        <div class="row">제스처 <span class="tag" id="tagGesture">감지 안됨</span></div>
+        <div class="row">신뢰도 <b class="mono" id="stScore">0.00</b></div>
+        <div class="row">손 크기(span) <b class="mono" id="stSpan">0</b></div>
+        <div class="row">내밀기 기준 <b class="mono" id="stThresh">0</b></div>
+        <label>내밀기 민감도 (기준값)
+          <input type="range" id="threshSlider" min="60" max="360" step="5" value="170">
+        </label>
+        <label>흔들림 반응 세기 (drive)
+          <input type="range" id="driveSlider" min="0" max="6" step="0.2" value="2">
+        </label>
+      </div>
+
+      <div class="panel panel-hint" id="hintPanel">
+        주먹을 쥐고 카메라 쪽으로 <b>쑥 내밀면</b> 꽃다발이 손에 붙어요. 손을 움직이면 흔들림은 자동으로 반응합니다.
+      </div>
+
+      <div class="start-overlay" id="startOverlay">
+        <h1>말싹 · 핸드트래킹 검증</h1>
+        <p>웹캠으로 주먹 제스처를 인식해서, 주먹을 내밀면 타이포 꽃다발이 손에 붙어 함께 움직이는지 확인하는 기술 검증용 페이지입니다.</p>
+        <button class="start-btn" id="startBtn">카메라 시작</button>
+        <div class="status-line" id="statusLine"></div>
+        <div class="note">인터넷 연결이 필요합니다 (MediaPipe 모델을 CDN에서 불러옵니다). file://로 직접 열면 카메라 권한이 막힐 수 있어, 로컬 서버(예: <span class="mono">python3 -m http.server</span>)로 여는 걸 권장합니다.</div>
+      </div>
+    </div>
+  </div>
+
+<script type="module">
+import { GestureRecognizer, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs";
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const startOverlay = document.getElementById('startOverlay');
+const startBtn = document.getElementById('startBtn');
+const statusLine = document.getElementById('statusLine');
+const stCam = document.getElementById('stCam');
+const stModel = document.getElementById('stModel');
+const tagGesture = document.getElementById('tagGesture');
+const stScore = document.getElementById('stScore');
+const stSpan = document.getElementById('stSpan');
+const stThresh = document.getElementById('stThresh');
+const threshSlider = document.getElementById('threshSlider');
+const driveSlider = document.getElementById('driveSlider');
+
+let forwardThreshold = parseFloat(threshSlider.value);
+threshSlider.addEventListener('input', () => { forwardThreshold = parseFloat(threshSlider.value); });
+let driveScale = parseFloat(driveSlider.value);
+driveSlider.addEventListener('input', () => { driveScale = parseFloat(driveSlider.value); });
+
+// ---------- bouquet template (fan-from-focal-point, per wireframe_06) ----------
+const PALETTE = ['#e2678c', '#f0ce71', '#b892cb'];
+const LINES = ["당신에게", "드리는", "작은 꽃다발"];
+
+function hashStr(s){
+  let h = 2166136261;
+  for(let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h,16777619); }
+  return h >>> 0;
+}
+function seededUnit(s){ return (hashStr(s) % 10000) / 10000; }
+
+function buildStems(){
+  const n = LINES.length;
+  const maxFan = 34; // degrees, total half-spread
+  return LINES.map((line, i) => {
+    const chars = line.replace(/\s+/g,'').split('');
+    const t = n === 1 ? 0 : (i / (n-1)) * 2 - 1; // -1..1
+    const jitter = (seededUnit('stem'+i) * 2 - 1) * 6;
+    const angleDeg = t * maxFan + jitter;
+    const angleRad = angleDeg * Math.PI/180;
+    const dirX = Math.sin(angleRad), dirY = -Math.cos(angleRad);
+    const spacing = 30;
+    const color = PALETTE[i % PALETTE.length];
+    const particles = chars.map((ch, j) => {
+      const k = chars.length - 1 - j; // 0 at root, max at tip
+      return { char: ch, k, dist: k*spacing, weight: Math.pow(k/(Math.max(1,chars.length-1)),1.25) };
+    });
+    return {
+      baseAngleRad: angleRad, dirX, dirY, color, particles,
+      k: 15 + seededUnit('k'+i)*9,          // soft spring — low stiffness = slow, heavy swing
+      c: 3 + seededUnit('c'+i)*1.6,         // underdamped enough to overshoot and ease back
+      driveGain: 0.75 + seededUnit('dg'+i)*0.5,
+      offsetRad: 0, velRad: 0
+    };
+  });
+}
+const stems = buildStems();
+
+// ---------- state ----------
+const stageEl = document.getElementById('stage');
+let gestureRecognizer = null;
+let running = false;
+let lastVideoTime = -1;
+
+let followAnchor = null;    // {x,y} in canvas px — the bouquet's root, lagged for inertia
+let followUp = null;        // {x,y} unit vector — eased "which way is up" for the fist
+let prevFollowAnchor = null;
+let currentDriveX = 0;      // decaying horizontal drive fed into the stem springs
+let visible = 0;            // eased 0..1
+
+const POS_LAG = 0.09;   // lower = more delay/inertia following the hand
+const ROT_LAG = 0.10;   // lower = slower to settle into a new hand rotation
+
+function log(msg){ statusLine.textContent = msg; }
+
+function resizeCanvas(){
+  const rect = stageEl.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(rect.width));
+  canvas.height = Math.max(1, Math.round(rect.height));
+}
+window.addEventListener('resize', resizeCanvas);
+
+// object-fit:cover mapping so the camera stream always fills the page's
+// own aspect ratio without stretching, regardless of the stream's native size
+function getCoverFit(){
+  const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+  const drawnW = video.videoWidth * scale, drawnH = video.videoHeight * scale;
+  return { scale, drawnW, drawnH, offsetX: (canvas.width - drawnW) / 2, offsetY: (canvas.height - drawnH) / 2 };
+}
+// normalized landmark (0..1) -> mirrored canvas pixel, consistent with the cover-fit video draw
+function toCanvasPoint(nx, ny, fit){
+  const vx = nx * video.videoWidth * fit.scale + fit.offsetX;
+  const vy = ny * video.videoHeight * fit.scale + fit.offsetY;
+  return { x: canvas.width - vx, y: vy };
+}
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  try {
+    log('카메라 권한 요청 중…');
+    const pageAspect = window.innerWidth / window.innerHeight;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 1920 },
+        height: { ideal: Math.round(1920 / pageAspect) },
+        aspectRatio: { ideal: pageAspect }
+      },
+      audio:false
+    });
+    video.srcObject = stream;
+    await video.play();
+    stCam.textContent = '연결됨';
+    log('모델을 불러오는 중… (최초 1회, 인터넷 필요)');
+
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+    );
+    gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 1
+    });
+    stModel.textContent = '준비됨';
+
+    resizeCanvas();
+
+    startOverlay.style.display = 'none';
+    running = true;
+    requestAnimationFrame(loop);
+  } catch(err){
+    console.error(err);
+    stCam.textContent = '오류';
+    log('실패: ' + (err && err.message ? err.message : err) + ' — 콘솔을 확인하거나 로컬 서버로 열어보세요.');
+    startBtn.disabled = false;
+  }
+});
+
+// ---------- render loop ----------
+function loop(){
+  if(!running) return;
+  requestAnimationFrame(loop);
+
+  if(video.readyState < 2) return;
+  if(video.currentTime === lastVideoTime) { draw(null); return; }
+  lastVideoTime = video.currentTime;
+
+  const result = gestureRecognizer.recognizeForVideo(video, performance.now());
+  draw(result);
+}
+
+let lastFrameTime = performance.now();
+
+function draw(result){
+  const w = canvas.width, h = canvas.height;
+  const now = performance.now();
+  let dt = (now - lastFrameTime) / 1000;
+  lastFrameTime = now;
+  dt = Math.min(dt, 0.05);
+
+  const fit = getCoverFit();
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, fit.offsetX, fit.offsetY, fit.drawnW, fit.drawnH);
+  ctx.restore();
+
+  let gestureName = 'None', score = 0, fistNow = false, span = 0;
+  let topAnchorRaw = null, upVecRaw = null;
+
+  if(result && result.landmarks && result.landmarks.length > 0){
+    const lm = result.landmarks[0];
+    const wristPt = toCanvasPoint(lm[0].x, lm[0].y, fit);
+    const mcpIdx = [5,9,13,17];
+    let kx = 0, ky = 0;
+    const mcpPts = mcpIdx.map(i => toCanvasPoint(lm[i].x, lm[i].y, fit));
+    mcpPts.forEach(p => { kx += p.x; ky += p.y; });
+    const knuckleCenter = { x: kx/mcpPts.length, y: ky/mcpPts.length };
+
+    let upX = knuckleCenter.x - wristPt.x, upY = knuckleCenter.y - wristPt.y;
+    const upLen = Math.hypot(upX, upY) || 1;
+    upX /= upLen; upY /= upLen;
+    upVecRaw = { x: upX, y: upY };
+    span = upLen; // wrist-to-knuckle distance in real canvas px = "how big/close the fist is"
+
+    // bouquet root sits just beyond the knuckle line, in the direction the fist points
+    topAnchorRaw = { x: knuckleCenter.x + upX * upLen * 0.55, y: knuckleCenter.y + upY * upLen * 0.55 };
+
+    if(result.gestures && result.gestures.length > 0 && result.gestures[0].length > 0){
+      gestureName = result.gestures[0][0].categoryName;
+      score = result.gestures[0][0].score;
+    }
+    fistNow = gestureName === 'Closed_Fist' && score > 0.55;
+
+    // debug: landmark dots
+    ctx.fillStyle = fistNow ? '#e2678c' : 'rgba(255,255,255,0.35)';
+    lm.forEach(p => {
+      const pt = toCanvasPoint(p.x, p.y, fit);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3, 0, Math.PI*2);
+      ctx.fill();
+    });
+  }
+
+  tagGesture.textContent = gestureName;
+  tagGesture.classList.toggle('on', fistNow);
+  stScore.textContent = score.toFixed(2);
+  stSpan.textContent = span.toFixed(0);
+  stThresh.textContent = forwardThreshold.toFixed(0);
+
+  const pushedForward = fistNow && span > forwardThreshold;
+  const targetVisible = pushedForward ? 1 : 0;
+  visible += (targetVisible - visible) * 0.12;
+
+  if(fistNow && topAnchorRaw){
+    if(!followAnchor) followAnchor = { x: topAnchorRaw.x, y: topAnchorRaw.y };
+    if(!followUp) followUp = { x: upVecRaw.x, y: upVecRaw.y };
+    prevFollowAnchor = { x: followAnchor.x, y: followAnchor.y };
+
+    // two-stage ease: the bouquet visibly trails the hand instead of snapping to it
+    followAnchor.x += (topAnchorRaw.x - followAnchor.x) * POS_LAG;
+    followAnchor.y += (topAnchorRaw.y - followAnchor.y) * POS_LAG;
+    followUp.x += (upVecRaw.x - followUp.x) * ROT_LAG;
+    followUp.y += (upVecRaw.y - followUp.y) * ROT_LAG;
+    const ulen = Math.hypot(followUp.x, followUp.y) || 1;
+    followUp.x /= ulen; followUp.y /= ulen;
+
+    const dx = followAnchor.x - prevFollowAnchor.x;
+    currentDriveX = dx * driveScale;
+  } else {
+    currentDriveX *= 0.9; // no fresh reading this frame — decay instead of holding a stale force
+  }
+
+  document.getElementById('hintPanel').style.opacity = visible > 0.5 ? '0.35' : '1';
+
+  if(followAnchor && followUp && visible > 0.01){
+    stems.forEach(stem => {
+      const force = -stem.k*stem.offsetRad - stem.c*stem.velRad + currentDriveX*stem.driveGain;
+      stem.velRad += force*dt;
+      stem.offsetRad += stem.velRad*dt;
+      stem.offsetRad = Math.max(-0.9, Math.min(0.9, stem.offsetRad));
+    });
+
+    drawBouquet(followAnchor, followUp, visible);
+  }
+}
+
+function drawBouquet(anchor, upVec, alpha){
+  const baseSize = 15;
+  // angle of the fist's own "up" direction, relative to screen-up — the whole
+  // fan rotates with this so the bouquet always sits on top of the fist, at any tilt
+  const handAngle = Math.atan2(upVec.x, -upVec.y);
+
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  stems.forEach(stem => {
+    stem.particles.forEach(p => {
+      const ang = handAngle + stem.baseAngleRad + stem.offsetRad * p.weight;
+      const dx = Math.sin(ang) * p.dist;
+      const dy = -Math.cos(ang) * p.dist;
+      const x = anchor.x + dx, y = anchor.y + dy;
+
+      ctx.fillStyle = stem.color;
+      ctx.beginPath();
+      ctx.arc(x, y, baseSize, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = '#20180f';
+      ctx.font = "600 14px 'Pretendard Variable', Pretendard, sans-serif";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p.char, x, y+1);
+    });
+  });
+  ctx.globalAlpha = 1;
+
+  // anchor marker
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath();
+  ctx.arc(anchor.x, anchor.y, 4, 0, Math.PI*2);
+  ctx.fill();
+}
+</script>
+</body>
+</html>
